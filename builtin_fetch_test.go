@@ -5,9 +5,13 @@ package alzlib
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"maps"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -15,7 +19,11 @@ import (
 
 	"github.com/Azure/alzlib/internal/testutil/fakearm"
 	"github.com/Azure/alzlib/to"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
+	azfake "github.com/Azure/azure-sdk-for-go/sdk/azcore/fake"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
+	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armpolicy"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -344,6 +352,159 @@ func TestThrottleDelayBackoffWithoutRetryAfter(t *testing.T) {
 		assert.GreaterOrEqual(t, got, backoff/2, "attempt %d", attempt)
 		assert.LessOrEqual(t, got, backoff, "attempt %d", attempt)
 	}
+}
+
+func TestThrottleDelayAddsJitterToRetryAfter(t *testing.T) {
+	t.Parallel()
+
+	throttled := func(retryAfter string) error {
+		return fmt.Errorf("listing versions: %w", &azcore.ResponseError{
+			StatusCode: http.StatusTooManyRequests,
+			RawResponse: &http.Response{
+				StatusCode: http.StatusTooManyRequests,
+				Header:     http.Header{"Retry-After": {retryAfter}},
+			},
+		})
+	}
+
+	delays := make(map[time.Duration]bool)
+
+	for range 100 {
+		got := throttleDelay(throttled("2"), 0)
+
+		assert.GreaterOrEqual(t, got, 2*time.Second, "a retry must not come earlier than Azure asks")
+		assert.LessOrEqual(t, got, 2*time.Second+2*time.Second/retryAfterJitterDivisor)
+
+		delays[got] = true
+	}
+
+	assert.Greater(t, len(delays), 1, "requests throttled at the same time should not all retry at the same time")
+	assert.Equal(t, time.Duration(0), throttleDelay(throttled("0"), 0))
+	assert.Equal(t, throttleMaxDelay, throttleDelay(throttled("120"), 0))
+}
+
+// pagedVersionListing serves the version listing of the built-in policy definition name one version per
+// page, linked by nextLink as Azure links the pages of a long listing, and sends every other request to
+// srv. The first throttledLaterPages requests for a page after the first are answered with HTTP 429.
+type pagedVersionListing struct {
+	srv  *fakearm.Server
+	name string
+
+	mu                  sync.Mutex
+	throttledLaterPages int
+	pageCalls           map[int]int
+}
+
+func (p *pagedVersionListing) Do(req *http.Request) (*http.Response, error) {
+	if !strings.EqualFold(req.URL.Path, "/providers/Microsoft.Authorization/policyDefinitions/"+p.name+"/versions") {
+		return p.srv.Do(req)
+	}
+
+	page, _ := strconv.Atoi(req.URL.Query().Get("$skiptoken"))
+
+	p.mu.Lock()
+	p.pageCalls[page]++
+	throttled := page > 0 && p.throttledLaterPages > 0
+
+	if throttled {
+		p.throttledLaterPages--
+	}
+	p.mu.Unlock()
+
+	if throttled {
+		return pagedVersionListingResponse(req, http.StatusTooManyRequests, map[string]any{
+			"error": map[string]any{"code": "TenantRequestsThrottled", "message": "throttled"},
+		})
+	}
+
+	// The fake server lists every version on one page.
+	resp, err := p.srv.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	var all struct {
+		Value []json.RawMessage `json:"value"`
+	}
+
+	if err := json.NewDecoder(resp.Body).Decode(&all); err != nil {
+		return nil, err
+	}
+
+	body := map[string]any{"value": []json.RawMessage{}}
+
+	if page < len(all.Value) {
+		body["value"] = all.Value[page : page+1]
+	}
+
+	if page+1 < len(all.Value) {
+		next := *req.URL
+		query := next.Query()
+		query.Set("$skiptoken", strconv.Itoa(page+1))
+		next.RawQuery = query.Encode()
+		body["nextLink"] = next.String()
+	}
+
+	return pagedVersionListingResponse(req, http.StatusOK, body)
+}
+
+// calls returns the number of requests made for each page, counting from 0.
+func (p *pagedVersionListing) calls() map[int]int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	return maps.Clone(p.pageCalls)
+}
+
+func pagedVersionListingResponse(req *http.Request, status int, body any) (*http.Response, error) {
+	b, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+
+	return &http.Response{
+		StatusCode:    status,
+		Status:        http.StatusText(status),
+		Header:        http.Header{"Content-Type": {"application/json"}, "Retry-After": {"0"}},
+		Body:          io.NopCloser(strings.NewReader(string(b))),
+		ContentLength: int64(len(b)),
+		Request:       req,
+	}, nil
+}
+
+// A version listing that Azure Resource Manager throttles after its first page is listed again, and
+// every version is stored, as when it is not throttled. The version of the first page alone satisfies
+// the constraint, but resolves it to an older version.
+func TestGetDefinitionsFromAzureThrottledVersionListingStoresEveryVersion(t *testing.T) {
+	t.Parallel()
+
+	srv := fakearm.New()
+	srv.AddPolicyDefinition("pd-paged", "1.0.0", "1.1.0")
+	srv.AddPolicySetDefinition("psd", []string{"1.0.0"},
+		fakearm.Reference{Name: "pd-paged", Version: to.Ptr("1.*.*")},
+	)
+
+	listing := &pagedVersionListing{srv: srv, name: "pd-paged", throttledLaterPages: 1, pageCalls: make(map[int]int)}
+
+	// As with the fake client factory, the Azure SDK's own retries are disabled.
+	cf, err := armpolicy.NewClientFactory("", &azfake.TokenCredential{}, &arm.ClientOptions{
+		ClientOptions: policy.ClientOptions{Transport: listing, Retry: policy.RetryOptions{MaxRetries: -1}},
+	})
+	require.NoError(t, err)
+
+	az := NewAlzLib(&Options{Parallelism: 4, UniqueRoleDefinitions: true})
+	az.AddPolicyClient(cf)
+
+	require.NoError(t, az.GetDefinitionsFromAzure(t.Context(), []BuiltInRequest{policySetDefinitionRequest(t, "psd")}))
+
+	assert.Equal(t, map[int]int{0: 2, 1: 2}, listing.calls(), "the listing should be made again from its first page")
+	assert.True(t, az.storedPolicyDefinitionVersion("pd-paged", "1.0.0"))
+	assert.True(t, az.storedPolicyDefinitionVersion("pd-paged", "1.1.0"), "the version of the throttled page")
+
+	pd := az.PolicyDefinition("pd-paged", to.Ptr("1.*.*"))
+	require.NotNil(t, pd)
+	assert.Equal(t, "1.1.0", *pd.Properties.Version)
 }
 
 func TestGetDefinitionsFromAzureHonoursCallerCancellation(t *testing.T) {

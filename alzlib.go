@@ -1431,6 +1431,11 @@ func (az *AlzLib) fetchReferencedPolicyDefinitionVersions(
 ) error {
 	pager := client.NewListBuiltInPager(definitionName, nil)
 	listing := &versionListing{name: definitionName}
+	// The listed versions are added once the listing is complete, so that a listing that fails part way
+	// adds nothing. When Azure Resource Manager throttles a later page, the definition is fetched again
+	// (withThrottleRetry), and the versions of the earlier pages alone would let PolicyDefinitionExists
+	// find the constraint satisfied, which would keep them and resolve the constraint to an older version.
+	var listed []*assets.PolicyDefinition
 
 	for pager.More() {
 		page, err := pager.NextPage(ctx)
@@ -1462,8 +1467,12 @@ func (az *AlzLib) fetchReferencedPolicyDefinitionVersions(
 			}
 
 			pdv.Name = name
-			az.AddPolicyDefinitions(pdv) // nolint:errcheck
+			listed = append(listed, pdv)
 		}
+	}
+
+	for _, pdv := range listed {
+		az.AddPolicyDefinitions(pdv) // nolint:errcheck
 	}
 
 	if !az.PolicyDefinitionExists(definitionName, ref.DefinitionVersion) {
