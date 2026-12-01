@@ -199,9 +199,9 @@ func TestGetDefinitionsFromAzureBulkListingFallsBackToListingEachDefinition(t *t
 			},
 		},
 		{
-			name: "throttled",
+			name: "throttling persists",
 			configure: func(_ *testing.T, srv *fakearm.Server) {
-				srv.FailBulkVersionListing(0, http.StatusTooManyRequests, "TooManyRequests")
+				srv.ThrottleBulkVersionListing(0, -1, "0")
 			},
 		},
 		{
@@ -284,6 +284,55 @@ func TestGetDefinitionsFromAzureBulkListingFallsBackToListingEachDefinition(t *t
 			assert.Equal(t, want, onSrv.AllCalls())
 			assert.Equal(t, off.policyDefinitions, on.policyDefinitions)
 			assert.Equal(t, off.policySetDefinitions, on.policySetDefinitions)
+		})
+	}
+}
+
+func TestGetDefinitionsFromAzureBulkListingRetriesThrottledPages(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		configure func(srv *fakearm.Server)
+		// extraVersionCalls and extraDefinitionCalls are the page requests of each listing that are made
+		// again because they were throttled.
+		extraVersionCalls, extraDefinitionCalls int
+	}{
+		{
+			name:              "a page of versions",
+			configure:         func(srv *fakearm.Server) { srv.ThrottleBulkVersionListing(1, 2, "0") },
+			extraVersionCalls: 2,
+		},
+		{
+			name:                 "a page of definitions",
+			configure:            func(srv *fakearm.Server) { srv.ThrottleDefinitionListing(1, 2, "0") },
+			extraDefinitionCalls: 2,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			run := func(configure func(srv *fakearm.Server)) (*AlzLib, *fakearm.Server) {
+				srv, reqs := bulkTestServer(t)
+				srv.SetListPageSize(5)
+				configure(srv)
+
+				az := newBulkTestAlzLib(t, srv, true)
+				require.NoError(t, az.GetDefinitionsFromAzure(t.Context(), reqs))
+
+				return az, srv
+			}
+
+			want, wantSrv := run(func(*fakearm.Server) {})
+			got, gotSrv := run(tc.configure)
+
+			assert.Equal(t, unversionedCalls(), gotSrv.AllCalls(), "the versions should come from the bulk listing")
+			assert.Equal(t, wantSrv.BulkVersionListingCalls()+tc.extraVersionCalls, gotSrv.BulkVersionListingCalls())
+			assert.Equal(t, wantSrv.DefinitionListingCalls()+tc.extraDefinitionCalls, gotSrv.DefinitionListingCalls())
+			assert.Equal(t, want.policyDefinitions, got.policyDefinitions)
+			assert.Equal(t, want.policySetDefinitions, got.policySetDefinitions)
 		})
 	}
 }

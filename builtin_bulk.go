@@ -35,6 +35,10 @@ import (
 // bulk listing of a definition is then the same as its version listing, and it is used in place of it:
 // the versions are resolved and stored exactly as when they are listed one definition at a time.
 // Policy set definitions cannot be listed in bulk, as the response exceeds the size that Azure allows.
+//
+// A page that Azure Resource Manager throttles is requested again after the delay that it asks for, as the
+// version listing of a definition is (withThrottleRetry). Giving up on the bulk listing instead would
+// replace its few requests with one request per definition, just when Azure asks for fewer requests.
 
 const (
 	// minBulkListedDefinitions is the number of policy definitions whose versions must be listed for the
@@ -85,7 +89,8 @@ func (az *AlzLib) newBulkListing() *bulkListing {
 
 // prepare lists the versions of every built-in policy definition, the first time in the call that the
 // versions of at least minBulkListedDefinitions definitions need to be listed, as counted by
-// definitionsToList. A failed listing is not tried again in the same call.
+// definitionsToList. A throttled page is requested again, but a listing that fails is not tried again in
+// the same call.
 func (b *bulkListing) prepare(ctx context.Context, parallelism int, definitionsToList func() int) {
 	if b == nil || b.attempted || definitionsToList() < minBulkListedDefinitions {
 		return
@@ -255,7 +260,13 @@ func listAllBuiltInPolicyDefinitionVersions(ctx context.Context, client *arm.Cli
 			return nil, fmt.Errorf("listing built-in policy definition versions: more than %d pages", maxBulkListingPages)
 		}
 
-		result, err := listBuiltInPolicyDefinitionVersionsPage(ctx, client, link)
+		var result listedVersionPage
+
+		err := withThrottleRetry(ctx, func() (err error) {
+			result, err = listBuiltInPolicyDefinitionVersionsPage(ctx, client, link)
+
+			return err
+		})
 		if err != nil {
 			return nil, err
 		}
@@ -370,7 +381,14 @@ func builtInPolicyDefinitionVersionsByName(
 			return nil, fmt.Errorf("listing built-in policy definitions: more than %d pages", maxBulkListingPages)
 		}
 
-		resp, err := pager.NextPage(ctx)
+		var resp armpolicy.DefinitionsClientListBuiltInResponse
+
+		// The pager only moves to the next page once a page is returned, so a failed page is requested again.
+		err := withThrottleRetry(ctx, func() (err error) {
+			resp, err = pager.NextPage(ctx)
+
+			return err
+		})
 		if err != nil {
 			return nil, fmt.Errorf("listing built-in policy definitions: %w", err)
 		}

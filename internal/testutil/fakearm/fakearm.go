@@ -85,6 +85,7 @@ type Server struct {
 	listPageSize          int
 	listCalls             map[string]int
 	listFailures          map[string]listFailure
+	listThrottles         map[string]listThrottle
 	phantomVersions       map[string][]string
 	omittedFromBulk       map[string][]string
 	listedTwice           map[string]string
@@ -105,6 +106,19 @@ type listFailure struct {
 	code   string
 }
 
+// listThrottle describes which page requests of a listing are answered with HTTP 429: times requests from
+// the request with index from, or every request from it if times is negative.
+type listThrottle struct {
+	from       int
+	times      int
+	retryAfter string
+}
+
+// throttles reports whether the page request with index page is answered with HTTP 429.
+func (t listThrottle) throttles(page int) bool {
+	return page >= t.from && (t.times < 0 || page < t.from+t.times)
+}
+
 // New returns an empty fake ARM server.
 func New() *Server {
 	return &Server{
@@ -115,6 +129,7 @@ func New() *Server {
 		calls:                 make(map[string]int),
 		listCalls:             make(map[string]int),
 		listFailures:          make(map[string]listFailure),
+		listThrottles:         make(map[string]listThrottle),
 		phantomVersions:       make(map[string][]string),
 		omittedFromBulk:       make(map[string][]string),
 		listedTwice:           make(map[string]string),
@@ -222,6 +237,26 @@ func (s *Server) FailDefinitionListing(page, status int, code string) {
 	defer s.mu.Unlock()
 
 	s.listFailures[policyDefinitionsSeg] = listFailure{page: page, status: status, code: code}
+}
+
+// ThrottleBulkVersionListing answers times page requests of the bulk listing of built-in policy definition
+// versions, from the request with index from, counting from 0, with HTTP 429 TooManyRequests, as Azure
+// Resource Manager does when throttling. A request for a page again keeps its nextLink, so it gets the
+// same page. A negative times throttles every request from the request with index from. retryAfter is sent
+// as the Retry-After header unless it is empty.
+func (s *Server) ThrottleBulkVersionListing(from, times int, retryAfter string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.listThrottles[listPolicyDefinitionVersionsSeg] = listThrottle{from: from, times: times, retryAfter: retryAfter}
+}
+
+// ThrottleDefinitionListing is ThrottleBulkVersionListing for the listing of built-in policy definitions.
+func (s *Server) ThrottleDefinitionListing(from, times int, retryAfter string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.listThrottles[policyDefinitionsSeg] = listThrottle{from: from, times: times, retryAfter: retryAfter}
 }
 
 // SetBulkVersionListingNextLinkBase replaces the scheme and host of the nextLink of each page of the bulk
@@ -408,6 +443,7 @@ func (s *Server) list(req *http.Request, route string) (*http.Response, error) {
 
 	s.mu.Lock()
 	failure, fail := s.listFailures[route]
+	thr, throttled := s.listThrottles[route]
 	entries := s.listEntries(route)
 	pageSize := s.listPageSize
 
@@ -419,6 +455,15 @@ func (s *Server) list(req *http.Request, route string) (*http.Response, error) {
 
 	if fail && failure.page == page {
 		return jsonResponse(req, failure.status, errorBody(failure.code, route))
+	}
+
+	if throttled && thr.throttles(page) {
+		resp, err := jsonResponse(req, http.StatusTooManyRequests, errorBody("TenantRequestsThrottled", route))
+		if resp != nil && thr.retryAfter != "" {
+			resp.Header.Set("Retry-After", thr.retryAfter)
+		}
+
+		return resp, err
 	}
 
 	return listPage(req, entries, pageSize, nextLinkBase)
