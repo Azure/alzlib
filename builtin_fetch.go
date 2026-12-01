@@ -28,6 +28,9 @@ const (
 	throttleBaseDelay = 2 * time.Second
 	// throttleMaxDelay caps every back-off delay, including a requested Retry-After.
 	throttleMaxDelay = 60 * time.Second
+	// retryAfterJitterDivisor bounds the random delay added to a requested Retry-After: at most the
+	// requested delay divided by retryAfterJitterDivisor.
+	retryAfterJitterDivisor = 4
 )
 
 // definitionReference is a validated policy definition reference from a built-in policy set definition.
@@ -165,7 +168,7 @@ func forEachGroupConcurrently[T any](
 // (HTTP 429), waits and calls it again, up to maxThrottleRetries times.
 // The Azure SDK already retries throttled requests, but only a few times. Concurrent fetching, and
 // several processes sharing a tenant, can exhaust those retries, so a throttled definition is
-// fetched again after the delay requested by Retry-After, or an exponential back-off.
+// fetched again after at least the delay requested by Retry-After, or after an exponential back-off.
 // fn must be safe to call again after a failure: the fetch functions first check whether the
 // definition already exists.
 func withThrottleRetry(ctx context.Context, fn func() error) error {
@@ -195,12 +198,16 @@ func isThrottled(err error) bool {
 }
 
 // throttleDelay returns how long to wait before retrying after a throttled response: the delay
-// requested by the response, or an exponential back-off with jitter, capped at throttleMaxDelay.
+// requested by the response plus a random delay of up to a quarter of it, or an exponential back-off
+// with jitter, capped at throttleMaxDelay.
+// Azure Resource Manager asks the requests that it throttles at the same time to wait the same time.
+// The random delay is added, so that a retry never comes earlier than requested, and spreads the
+// retries of concurrent fetches out instead of sending them all at once.
 func throttleDelay(err error, attempt int) time.Duration {
 	var respErr *azcore.ResponseError
 	if errors.As(err, &respErr) && respErr.RawResponse != nil {
 		if d, ok := retryAfter(respErr.RawResponse.Header); ok {
-			return min(d, throttleMaxDelay)
+			return min(d+rand.N(d/retryAfterJitterDivisor+1), throttleMaxDelay)
 		}
 	}
 
