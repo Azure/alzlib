@@ -16,6 +16,11 @@ var documentLibraryBaseCmd = cobra.Command{
 	Short: "Generates documentation for the supplied library path.",
 	Long: `Generates documentation for the supplied library path.
 
+Use --member-only to document only the assets that this library member declares, for example when it
+customizes a library that it depends on. The dependencies are still fetched and processed, so references
+to their assets are resolved as usual, but those assets are not listed. Archetype overrides are documented
+as their base archetype and the changes that they make to it.
+
 Use --library-overwrite-enabled when this library member intentionally redefines assets that
 are also provided by its dependencies. Without it, documentation generation fails during
 library initialization with an "already exists in the library" error.
@@ -39,6 +44,7 @@ Duplicate archetype override names remain an error regardless of this flag.`,
 		}
 
 		libraryOverwriteEnabled, _ := cmd.Flags().GetBool("library-overwrite-enabled")
+		memberOnly, _ := cmd.Flags().GetBool("member-only")
 
 		opts := alzlib.NewAlzLib(nil).Options
 		opts.AllowOverwrite = libraryOverwriteEnabled
@@ -50,7 +56,12 @@ Duplicate archetype override names remain an error regardless of this flag.`,
 					"duplicate archetype override names remain an error.")
 		}
 
-		err = doc.AlzlibReadmeMdWithOptions(cmd.Context(), os.Stdout, opts, alllibs...)
+		readme := doc.AlzlibReadmeMdWithOptions
+		if memberOnly {
+			readme = doc.AlzlibMemberReadmeMdWithOptions
+		}
+
+		err = readme(cmd.Context(), os.Stdout, opts, alllibs...)
 		if err != nil {
 			cmd.PrintErrf("%s library documentation error: %v\n", cmd.ErrPrefix(), err)
 			os.Exit(1)
@@ -65,4 +76,9 @@ func init() {
 			"Allow this library member to redefine assets provided by its dependencies. Redefined "+
 				"assets are replaced in full, not merged field by field; policy (set) definitions are "+
 				"replaced per version. Duplicate archetype override names remain an error.")
+	documentLibraryBaseCmd.Flags().
+		Bool(
+			"member-only", false,
+			"Document only the assets that this library member declares. Its dependencies are still "+
+				"processed to resolve references, but their assets are not listed.")
 }

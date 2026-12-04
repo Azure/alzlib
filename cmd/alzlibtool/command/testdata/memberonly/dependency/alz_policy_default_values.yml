@@ -1,0 +1,7 @@
+---
+defaults:
+  - default_name: dependency-default
+    policy_assignments:
+      - policy_assignment_name: dependency-pa
+        parameter_names:
+          - dependencyParameter
