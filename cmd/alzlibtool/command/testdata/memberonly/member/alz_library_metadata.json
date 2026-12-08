@@ -1,0 +1,11 @@
+{
+  "$schema": "https://raw.githubusercontent.com/Azure/Azure-Landing-Zones-Library/main/schemas/library_metadata.json",
+  "name": "memberonlymember",
+  "display_name": "member-only member",
+  "description": "Shared fixture: customizes its dependency with archetype overrides, an archetype and an architecture, like the lib folder of the accelerator.",
+  "dependencies": [
+    {
+      "custom_url": "../testdata/memberonly/dependency"
+    }
+  ]
+}

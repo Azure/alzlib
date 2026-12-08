@@ -1,0 +1,6 @@
+{
+  "$schema": "https://raw.githubusercontent.com/Azure/Azure-Landing-Zones-Library/main/schemas/library_metadata.json",
+  "name": "memberonlydependency",
+  "display_name": "member-only dependency",
+  "description": "Shared fixture: stands in for an upstream library member, such as platform/alz, that a custom member customizes."
+}

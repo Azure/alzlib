@@ -1,0 +1,7 @@
+---
+name: other
+policy_assignments: []
+policy_definitions:
+  - dependency-pd
+policy_set_definitions: []
+role_definitions: []

@@ -1,0 +1,15 @@
+---
+name: dependency
+management_groups:
+  - archetypes:
+      - base
+    display_name: Dependency root
+    exists: false
+    id: dependency-root
+    parent_id: null
+  - archetypes:
+      - other
+    display_name: Dependency child
+    exists: false
+    id: dependency-child
+    parent_id: dependency-root

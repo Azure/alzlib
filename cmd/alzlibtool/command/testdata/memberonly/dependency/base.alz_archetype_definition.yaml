@@ -1,0 +1,10 @@
+---
+name: base
+policy_assignments:
+  - dependency-pa
+  - dependency-removed-pa
+policy_definitions:
+  - dependency-pd
+policy_set_definitions: []
+role_definitions:
+  - dependency-role

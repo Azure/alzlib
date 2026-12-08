@@ -1,0 +1,8 @@
+---
+name: member
+policy_assignments:
+  - member-pa
+policy_definitions:
+  - member-pd
+policy_set_definitions: []
+role_definitions: []

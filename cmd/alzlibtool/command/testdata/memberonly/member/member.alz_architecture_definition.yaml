@@ -1,0 +1,27 @@
+---
+name: member
+management_groups:
+  - archetypes:
+      - base_custom
+    display_name: Member root
+    exists: false
+    id: member-root
+    parent_id: null
+  - archetypes:
+      - other_custom
+    display_name: Member customized
+    exists: false
+    id: member-customized
+    parent_id: member-root
+  - archetypes:
+      - member
+    display_name: Member own
+    exists: false
+    id: member-own
+    parent_id: member-root
+  - archetypes:
+      - other
+    display_name: Member uses dependency
+    exists: false
+    id: member-uses-dependency
+    parent_id: member-root

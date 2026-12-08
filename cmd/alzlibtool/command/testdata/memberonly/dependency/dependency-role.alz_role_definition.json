@@ -1,0 +1,23 @@
+{
+  "apiVersion": "2018-01-01-preview",
+  "name": "3b9fa1a0-9a2c-5e4f-8d5c-4b3f2a1e0d4c",
+  "properties": {
+    "assignableScopes": [
+      "/providers/Microsoft.Management/managementGroups/PLACEHOLDER"
+    ],
+    "description": "Role definition provided by the dependency only.",
+    "permissions": [
+      {
+        "actions": [
+          "*/read"
+        ],
+        "dataActions": [],
+        "notActions": [],
+        "notDataActions": []
+      }
+    ],
+    "roleName": "dependency-role",
+    "type": "customRole"
+  },
+  "type": "Microsoft.Authorization/roleDefinitions"
+}

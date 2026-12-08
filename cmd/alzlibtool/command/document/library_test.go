@@ -26,6 +26,9 @@ const helperArgSeparator = "\n"
 // overwriteMemberLib is shared with the check and generate command tests.
 const overwriteMemberLib = "../testdata/libraryoverwrite/member"
 
+// memberOnlyMemberLib is shared with the internal/doc tests.
+const memberOnlyMemberLib = "../testdata/memberonly/member"
+
 func TestMain(m *testing.M) {
 	if rawArgs, ok := os.LookupEnv(helperEnvVar); ok {
 		// documentLibraryBaseCmd has DocumentBaseCmd as its parent, so the whole tree must run.
@@ -93,4 +96,41 @@ func Test_documentLibraryCmd_overwriteEnabled(t *testing.T) {
 	assert.Contains(t, stdout, "member-only-pa")
 	assert.Contains(t, stderr, "Warning:")
 	assert.NotContains(t, stdout, "Warning:")
+}
+
+// Test_documentLibraryCmd_memberOnly asserts that the dependency is still fetched and processed,
+// so that the member overrides resolve, but that only the member assets are documented.
+func Test_documentLibraryCmd_memberOnly(t *testing.T) {
+	stdout, stderr, code := runDocumentLibrary(t, memberOnlyMemberLib, "--member-only")
+
+	require.Equal(t, 0, code, "stderr: %s", stderr)
+	assert.Contains(t, stdout, "### archetype `base_custom`")
+	assert.Contains(t, stdout, "Override of archetype `other` (from a dependency), without changes.")
+	assert.NotContains(t, stdout, "### architecture `dependency`")
+	assert.NotContains(t, stdout, "dependency-pd")
+}
+
+// Test_documentLibraryCmd_memberOnlyDisabledByDefault asserts that the dependency assets are
+// documented without the flag, as before.
+func Test_documentLibraryCmd_memberOnlyDisabledByDefault(t *testing.T) {
+	stdout, stderr, code := runDocumentLibrary(t, memberOnlyMemberLib)
+
+	require.Equal(t, 0, code, "stderr: %s", stderr)
+	assert.Contains(t, stdout, "### architecture `dependency`")
+	assert.Contains(t, stdout, "### all policy definitions")
+	assert.Contains(t, stdout, "- dependency-pd")
+}
+
+// Test_documentLibraryCmd_memberOnlyWithOverwrite asserts that the alzlib options still reach
+// the initialization: without them, the redefined assets would fail it.
+func Test_documentLibraryCmd_memberOnlyWithOverwrite(t *testing.T) {
+	stdout, stderr, code := runDocumentLibrary(
+		t, overwriteMemberLib, "--member-only", "--library-overwrite-enabled")
+
+	require.Equal(t, 0, code, "stderr: %s", stderr)
+
+	_, contents, found := strings.Cut(stdout, "## Contents")
+	require.True(t, found)
+	assert.Contains(t, contents, "- member-only-pa")
+	assert.NotContains(t, contents, "- dependency-pd")
 }

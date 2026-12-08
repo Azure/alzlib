@@ -1,0 +1,7 @@
+---
+defaults:
+  - default_name: member-default
+    policy_assignments:
+      - policy_assignment_name: member-pa
+        parameter_names:
+          - memberParameter
