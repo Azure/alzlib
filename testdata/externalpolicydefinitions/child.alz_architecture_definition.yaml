@@ -1,0 +1,8 @@
+name: child
+management_groups:
+  - archetypes:
+      - child
+    display_name: mg-child
+    exists: false
+    id: mg-child
+    parent_id: null

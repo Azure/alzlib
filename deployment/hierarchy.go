@@ -45,18 +45,27 @@ const (
 // Hierarchy represents a deployment of Azure management group hierarchy.
 // Do not create this struct directly, use NewHierarchy instead.
 type Hierarchy struct {
-	mgs    map[string]*HierarchyManagementGroup
-	alzlib *alzlib.AlzLib
-	mu     *sync.RWMutex
+	mgs             map[string]*HierarchyManagementGroup
+	alzlib          *alzlib.AlzLib
+	mu              *sync.RWMutex
+	externalScopes  ExternalPolicyDefinitionScopes
+	architectureMgs mapset.Set[string] // The management groups of the architectures, set by FromArchitecture.
 }
 
-// NewHierarchy creates a new Hierarchy with the given AlzLib.
-func NewHierarchy(alzlib *alzlib.AlzLib) *Hierarchy {
-	return &Hierarchy{
-		mgs:    make(map[string]*HierarchyManagementGroup),
-		alzlib: alzlib,
-		mu:     new(sync.RWMutex),
+// NewHierarchy creates a new Hierarchy with the given AlzLib and options.
+func NewHierarchy(alzlib *alzlib.AlzLib, opts ...HierarchyOption) *Hierarchy {
+	h := &Hierarchy{
+		mgs:             make(map[string]*HierarchyManagementGroup),
+		alzlib:          alzlib,
+		mu:              new(sync.RWMutex),
+		architectureMgs: mapset.NewThreadUnsafeSet[string](),
 	}
+
+	for _, opt := range opts {
+		opt(h)
+	}
+
+	return h
 }
 
 // ManagementGroup returns the management group with the given name.
@@ -117,6 +126,17 @@ func (h *Hierarchy) FromArchitecture(
 	if architecture == nil {
 		return fmt.Errorf("Hierarchy.FromArchitecture: getting architecture `%s`", arch)
 	}
+
+	if err := h.externalScopes.validate(h.alzlib); err != nil {
+		return fmt.Errorf("Hierarchy.FromArchitecture: checking the external policy definition scopes: %w", err)
+	}
+
+	// Record the management groups of the architecture before adding them, so that an external
+	// definition scope that is a management group of the hierarchy, but not a parent, is rejected.
+	h.mu.Lock()
+	h.architectureMgs = h.architectureMgs.Union(architectureManagementGroupIDs(architecture.RootMgs()))
+	h.mu.Unlock()
+
 	// Get the architecture root management groups.
 	for _, a := range architecture.RootMgs() {
 		if err := recurseAddManagementGroup(ctx, h, a, externalParentID, location, true, 0); err != nil {

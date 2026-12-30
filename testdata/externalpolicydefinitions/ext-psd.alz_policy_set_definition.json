@@ -1,0 +1,36 @@
+{
+  "name": "ext-psd",
+  "type": "Microsoft.Authorization/policySetDefinitions",
+  "properties": {
+    "policyType": "Custom",
+    "displayName": "External policy set definition",
+    "description": "A custom policy set definition that another deployment deploys at a parent management group.",
+    "metadata": {
+      "version": "1.0.0",
+      "category": "Test"
+    },
+    "parameters": {
+      "effect": {
+        "type": "String",
+        "allowedValues": [
+          "Audit",
+          "Disabled"
+        ],
+        "defaultValue": "Audit"
+      }
+    },
+    "policyDefinitionGroups": null,
+    "policyDefinitions": [
+      {
+        "groupNames": [],
+        "parameters": {
+          "effect": {
+            "value": "[parameters('effect')]"
+          }
+        },
+        "policyDefinitionId": "/providers/Microsoft.Management/managementGroups/placeholder/providers/Microsoft.Authorization/policyDefinitions/ext-pd",
+        "policyDefinitionReferenceId": "ext-pd"
+      }
+    ]
+  }
+}

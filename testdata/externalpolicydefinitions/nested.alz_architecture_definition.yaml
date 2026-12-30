@@ -1,0 +1,20 @@
+name: nested
+management_groups:
+  - archetypes:
+      - empty
+    display_name: mg-root
+    exists: true
+    id: mg-root
+    parent_id: null
+  - archetypes:
+      - child
+    display_name: mg-child
+    exists: false
+    id: mg-child
+    parent_id: mg-root
+  - archetypes:
+      - empty
+    display_name: mg-grandchild
+    exists: false
+    id: mg-grandchild
+    parent_id: mg-child
