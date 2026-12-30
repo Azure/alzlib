@@ -947,9 +947,13 @@ func updatePolicyDefinitions(mg *HierarchyManagementGroup) {
 
 // These for loops re-write the referenced policy definition resource IDs
 // for all policy sets.
-// It looks up the policy definition names that are in all archetypes in the Deployment.
+// A policy definition named in the external policy definition scopes is re-written with the
+// management group in which it exists, even if the hierarchy deploys a definition with that name.
+// Otherwise, it looks up the policy definition names that are in all archetypes in the Deployment.
 // If it is found, the definition reference id is re-written with the correct management group name.
-// If it is not found, we assume that it's built-in.
+// If it is not found, but it is an external policy definition, the reference id is re-written with
+// the management group in which it exists.
+// Otherwise, we assume that it's built-in.
 func updatePolicySetDefinitions(
 	mg *HierarchyManagementGroup,
 	pd2mg map[string]mapset.Set[string],
@@ -975,7 +979,7 @@ func updatePolicySetDefinitions(
 				)
 			}
 			// if the referenced policy definition is custom, we need to update the reference
-			if definitionMgs, ok := pd2mg[pdname]; ok {
+			if definitionMgs, ok := pd2mg[pdname]; ok && !mg.hierarchy.namesExternalPolicyDefinition(pdname) {
 				updated := false
 
 				for definitionMg := range definitionMgs.Iter() {
@@ -997,6 +1001,19 @@ func updatePolicySetDefinitions(
 						pdname,
 					)
 				}
+			} else if externalMg, ok := mg.hierarchy.externalPolicyDefinitionManagementGroup(
+				pdname, pdr.DefinitionVersion,
+			); ok {
+				if err := mg.checkExternalManagementGroup(externalMg); err != nil {
+					return fmt.Errorf(
+						"updatePolicySetDefinitions: policy set definition %s references the external policy definition %s: %w",
+						psdName,
+						pdname,
+						err,
+					)
+				}
+
+				pdr.PolicyDefinitionID = to.Ptr(fmt.Sprintf(PolicyDefinitionIDFmt, externalMg, pdname))
 			}
 		}
 	}
@@ -1018,8 +1035,9 @@ func updatePolicyAsignments(
 		}
 
 		// rewrite the referenced policy definition id
-		// if the policy definition is in the list.
-		pdRes, _, err := assignment.ReferencedPolicyDefinitionResourceIDAndVersion()
+		// if the policy definition is in the list, or if it is an external policy definition.
+		// A definition named in the external policy definition scopes is preferred to the list.
+		pdRes, pdVersion, err := assignment.ReferencedPolicyDefinitionResourceIDAndVersion()
 		if err != nil {
 			return fmt.Errorf(
 				"updatePolicyAssignments: parsing policy definition id for policy assignment %s: %w",
@@ -1030,7 +1048,7 @@ func updatePolicyAsignments(
 
 		switch strings.ToLower(pdRes.ResourceType.Type) {
 		case alzlib.PolicyDefinitionsType:
-			if deploymentMgs, ok := pd2mg[pdRes.Name]; ok {
+			if deploymentMgs, ok := pd2mg[pdRes.Name]; ok && !mg.hierarchy.namesExternalPolicyDefinition(pdRes.Name) {
 				updated := false
 
 				for deploymentMg := range deploymentMgs.Iter() {
@@ -1053,9 +1071,24 @@ func updatePolicyAsignments(
 						pdRes.Name,
 					)
 				}
+			} else if externalMg, ok := mg.hierarchy.externalPolicyDefinitionManagementGroup(
+				pdRes.Name, pdVersion,
+			); ok {
+				if err := mg.checkExternalManagementGroup(externalMg); err != nil {
+					return fmt.Errorf(
+						"updatePolicyAssignments: policy assignment %s references the external policy definition %s: %w",
+						assignmentName,
+						pdRes.Name,
+						err,
+					)
+				}
+
+				assignment.Properties.PolicyDefinitionID = to.Ptr(
+					fmt.Sprintf(PolicyDefinitionIDFmt, externalMg, pdRes.Name),
+				)
 			}
 		case alzlib.PolicySetDefinitionsType:
-			if deploymentMg, ok := psd2mg[pdRes.Name]; ok {
+			if deploymentMg, ok := psd2mg[pdRes.Name]; ok && !mg.hierarchy.namesExternalPolicySetDefinition(pdRes.Name) {
 				updated := false
 
 				for deploymentMg := range deploymentMg.Iter() {
@@ -1078,6 +1111,21 @@ func updatePolicyAsignments(
 						pdRes.Name,
 					)
 				}
+			} else if externalMg, ok := mg.hierarchy.externalPolicySetDefinitionManagementGroup(
+				pdRes.Name, pdVersion,
+			); ok {
+				if err := mg.checkExternalManagementGroup(externalMg); err != nil {
+					return fmt.Errorf(
+						"updatePolicyAssignments: policy assignment %s references the external policy set definition %s: %w",
+						assignmentName,
+						pdRes.Name,
+						err,
+					)
+				}
+
+				assignment.Properties.PolicyDefinitionID = to.Ptr(
+					fmt.Sprintf(PolicySetDefinitionIDFmt, externalMg, pdRes.Name),
+				)
 			}
 		default:
 			return fmt.Errorf(

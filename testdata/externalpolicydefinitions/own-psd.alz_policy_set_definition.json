@@ -1,0 +1,23 @@
+{
+  "name": "own-psd",
+  "type": "Microsoft.Authorization/policySetDefinitions",
+  "properties": {
+    "policyType": "Custom",
+    "displayName": "Own policy set definition",
+    "description": "A custom policy set definition that this deployment deploys, with a member that another deployment deploys.",
+    "metadata": {
+      "version": "1.0.0",
+      "category": "Test"
+    },
+    "parameters": {},
+    "policyDefinitionGroups": null,
+    "policyDefinitions": [
+      {
+        "groupNames": [],
+        "parameters": {},
+        "policyDefinitionId": "/providers/Microsoft.Management/managementGroups/placeholder/providers/Microsoft.Authorization/policyDefinitions/ext-pd",
+        "policyDefinitionReferenceId": "ext-pd"
+      }
+    ]
+  }
+}

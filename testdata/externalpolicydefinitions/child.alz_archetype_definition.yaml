@@ -1,0 +1,10 @@
+---
+name: child
+policy_assignments:
+  - Assign-Ext-Def
+  - Assign-Ext-Set
+  - Assign-Tenant-Set
+policy_definitions: []
+policy_set_definitions:
+  - own-psd
+role_definitions: []
